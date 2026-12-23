@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+
+def validate_record(record: dict[str, Any], index: int) -> list[str]:
+    errors: list[str] = []
+    required_fields = ("id", "status", "target")
+
+    for field in required_fields:
+        value = record.get(field)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            errors.append(f"record[{index}]: missing or empty '{field}'")
+
+    if "attempts" in record:
+        attempts = record["attempts"]
+        if not isinstance(attempts, int) or isinstance(attempts, bool) or attempts < 0:
+            errors.append(f"record[{index}]: 'attempts' must be a non-negative integer")
+
+    return errors
+
+
+def validate_payload(payload: Any) -> list[str]:
+    if isinstance(payload, dict):
+        records = payload.get("items")
+        if not isinstance(records, list):
+            return ["root object must contain a list under 'items'"]
+    elif isinstance(payload, list):
+        records = payload
+    else:
+        return ["payload must be a JSON list or an object with 'items'"]
+
+    if not records:
+        return ["payload contains no records to validate"]
+
+    errors: list[str] = []
+    for i, record in enumerate(records):
+        if not isinstance(record, dict):
+            errors.append(f"record[{i}]: expected an object")
+            continue
+        errors.extend(validate_record(record, i))
+    return errors
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Validate delivery pipeline payload.")
+    parser.add_argument("input_file", type=Path, help="Path to JSON payload file")
+    args = parser.parse_args()
+
+    try:
+        raw = args.input_file.read_text(encoding="utf-8")
+        payload = json.loads(raw)
+    except FileNotFoundError:
+        print(f"ERROR: file not found: {args.input_file}", file=sys.stderr)
+        return 1
+    except json.JSONDecodeError as exc:
+        print(f"ERROR: invalid JSON in {args.input_file}: {exc}", file=sys.stderr)
+        return 1
+
+    errors = validate_payload(payload)
+    if errors:
+        for err in errors:
+            print(f"ERROR: {err}", file=sys.stderr)
+        return 1
+
+    print(f"OK: {args.input_file} passed validation")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
